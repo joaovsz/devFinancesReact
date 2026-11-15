@@ -1080,27 +1080,29 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
               </label>
             )}
 
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
-                  <CalendarDays size={14} className="text-zinc-500" />
-                  Feriados em {getMonthLabel(activeMonthKey)}
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-zinc-200">
+                  <CalendarDays size={14} className="shrink-0 text-zinc-500" />
+                  <span className="truncate">Feriados do mês</span>
                 </span>
                 {!holidaysLoading && (
-                  <span className="text-[11px] tabular-nums text-zinc-500">
+                  <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-zinc-500">
                     {holidays.length} {holidays.length === 1 ? "feriado" : "feriados"}
                   </span>
                 )}
               </div>
 
               {holidaysLoading ? (
-                <p className="mt-1.5 text-xs text-zinc-500">Carregando feriados...</p>
+                <p className="mt-2 border-t border-zinc-800/80 pt-2 text-xs text-zinc-500">
+                  Carregando feriados...
+                </p>
               ) : holidays.length === 0 ? (
-                <p className="mt-1.5 text-xs text-zinc-500">
+                <p className="mt-2 border-t border-zinc-800/80 pt-2 text-xs text-zinc-500">
                   Nenhum feriado nacional neste mês.
                 </p>
               ) : (
-                <ul className="mt-2 grid gap-1.5">
+                <ul className="mt-2 grid gap-1.5 border-t border-zinc-800/80 pt-2">
                   {holidays.map((holiday) => {
                     const { label, isWeekend } = formatHolidayDate(holiday.date)
                     return (
@@ -1108,11 +1110,11 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
                         key={`${holiday.date}-${holiday.name}`}
                         className="flex items-center justify-between gap-2 text-xs"
                       >
-                        <span className="truncate text-zinc-300" title={holiday.name}>
+                        <span className="min-w-0 truncate text-zinc-300" title={holiday.name}>
                           {holiday.name}
                         </span>
                         <span
-                          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] tabular-nums ${
+                          className={`shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] tabular-nums ${
                             isWeekend
                               ? "bg-zinc-900 text-zinc-500"
                               : "bg-amber-500/10 text-amber-300"
