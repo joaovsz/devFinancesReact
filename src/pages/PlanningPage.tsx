@@ -30,7 +30,8 @@ import {
   getMonthLabel
 } from "../utils/projections"
 import { PaymentMethod } from "../types/transaction"
-import { InstallmentPlan } from "../types/planning"
+import { FixedCost, InstallmentPlan } from "../types/planning"
+import { fetchBrazilHolidaysByYear, Holiday } from "../services/calendar"
 import {
   formatCurrencyFromNumber,
   formatCurrencyInput,
@@ -78,6 +79,20 @@ type IconFieldProps = {
 
 type SelectFieldProps = SelectHTMLAttributes<HTMLSelectElement> & IconFieldProps
 type InputFieldProps = InputHTMLAttributes<HTMLInputElement> & IconFieldProps
+
+function formatHolidayDate(dateStr: string) {
+  const [year, month, day] = dateStr.split("-").map(Number)
+  if (!year || !month || !day) {
+    return { label: dateStr, isWeekend: false }
+  }
+  const date = new Date(year, month - 1, day)
+  const weekday = date.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "")
+  const isWeekend = date.getDay() === 0 || date.getDay() === 6
+  return {
+    label: `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")} (${weekday})`,
+    isWeekend
+  }
+}
 
 function getDefaultExpenseCategory() {
   return defaultCategories.find((category) => category.id !== "rendas") || defaultCategories[0]
@@ -316,15 +331,71 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
   // under the hood, but it's configured here in Faturamento mensal instead
   // of in Gastos fixos — it's excluded from that list.
   const autoTaxFixedCost = fixedCosts.find(
-    (cost) => cost.amountMode === "percentageOfRevenue" && !cost.endMonth
+    (cost) =>
+      !cost.endMonth &&
+      (cost.amountMode === "percentageOfRevenue" ||
+        (cost.categoryId === "impostos-empresa" && cost.subcategoryId === "das"))
   )
+  const isInitialManual = Boolean(
+    autoTaxFixedCost &&
+      autoTaxFixedCost.amountMode !== "percentageOfRevenue" &&
+      !autoTaxFixedCost.revenuePercentage
+  )
+  const [isManualTaxMode, setIsManualTaxMode] = useState(isInitialManual)
   const [autoTaxPercentageInput, setAutoTaxPercentageInput] = useState(
     autoTaxFixedCost?.revenuePercentage ? String(autoTaxFixedCost.revenuePercentage) : ""
   )
+  const [autoTaxManualAmountInput, setAutoTaxManualAmountInput] = useState(
+    autoTaxFixedCost && isInitialManual && autoTaxFixedCost.amount > 0
+      ? formatCurrencyFromNumber(autoTaxFixedCost.amount)
+      : ""
+  )
+  const manualTaxInputRef = useRef<HTMLInputElement | null>(null)
+  const percentageTaxInputRef = useRef<HTMLInputElement | null>(null)
+  const [holidays, setHolidays] = useState<Holiday[]>([])
+  const [holidaysLoading, setHolidaysLoading] = useState(false)
+
+  useEffect(() => {
+    let ignore = false
+    const year = Number(activeMonthKey.split("-")[0])
+    setHolidaysLoading(true)
+
+    fetchBrazilHolidaysByYear(year)
+      .then((data) => {
+        if (!ignore) {
+          setHolidays(
+            data
+              .filter((holiday) => holiday.date.startsWith(activeMonthKey))
+              .sort((a, b) => a.date.localeCompare(b.date))
+          )
+        }
+      })
+      .catch(() => {
+        if (!ignore) {
+          setHolidays([])
+        }
+      })
+      .finally(() => {
+        if (!ignore) {
+          setHolidaysLoading(false)
+        }
+      })
+
+    return () => {
+      ignore = true
+    }
+  }, [activeMonthKey])
+
+  const effectiveHolidays = useMemo(
+    () => (contractConfig.useHolidayApi ? holidays : []),
+    [contractConfig.useHolidayApi, holidays]
+  )
+
   const autoTaxRevenueBase = getFixedCostRevenueBaseForMonth({
     transactions,
     contractConfig,
-    monthKey: activeMonthKey
+    monthKey: activeMonthKey,
+    holidays: effectiveHolidays
   })
   const autoTaxPreviewAmount = getFixedCostAmountForMonth(
     {
@@ -334,6 +405,7 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
     },
     autoTaxRevenueBase
   )
+  const autoTaxManualAmount = parseCurrencyInput(autoTaxManualAmountInput)
 
   function commitAutoTaxPercentage(rawValue: string) {
     const percentage = Number(rawValue.replace(",", ".")) || 0
@@ -355,7 +427,8 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
       updateFixedCost({
         ...autoTaxFixedCost,
         revenuePercentage: percentage,
-        amount: resolvedAmount
+        amount: resolvedAmount,
+        amountMode: "percentageOfRevenue"
       })
       return
     }
@@ -371,6 +444,61 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
       subcategoryId: "das",
       paymentMethod: "pix"
     })
+  }
+
+  function commitAutoTaxManualAmount(rawValue: string) {
+    const amount = parseCurrencyInput(rawValue)
+
+    if (amount <= 0) {
+      setAutoTaxManualAmountInput("")
+      if (autoTaxFixedCost) {
+        stopFixedCost(autoTaxFixedCost.id)
+      }
+      return
+    }
+
+    setAutoTaxManualAmountInput(formatCurrencyFromNumber(amount))
+
+    if (autoTaxFixedCost) {
+      updateFixedCost({
+        ...autoTaxFixedCost,
+        amount,
+        amountMode: "fixed",
+        revenuePercentage: undefined
+      })
+      return
+    }
+
+    addFixedCost({
+      id: crypto.randomUUID(),
+      name: "Imposto sobre faturamento",
+      amount,
+      amountMode: "fixed",
+      startMonth: activeMonthKey,
+      categoryId: "impostos-empresa",
+      subcategoryId: "das",
+      paymentMethod: "pix"
+    })
+  }
+
+  function handleSwitchToManual() {
+    setIsManualTaxMode(true)
+    if (!autoTaxManualAmountInput && autoTaxFixedCost && autoTaxFixedCost.amount > 0) {
+      setAutoTaxManualAmountInput(formatCurrencyFromNumber(autoTaxFixedCost.amount))
+    }
+    setTimeout(() => {
+      manualTaxInputRef.current?.focus()
+    }, 50)
+  }
+
+  function handleSwitchToPercentage() {
+    setIsManualTaxMode(false)
+    if (!autoTaxPercentageInput && autoTaxFixedCost?.revenuePercentage) {
+      setAutoTaxPercentageInput(String(autoTaxFixedCost.revenuePercentage))
+    }
+    setTimeout(() => {
+      percentageTaxInputRef.current?.focus()
+    }, 50)
   }
 
   const [wizardStep, setWizardStep] = useState<0 | 1>(0)
@@ -547,7 +675,12 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
   const [isFixedListExpanded, setIsFixedListExpanded] = useState(false)
   const [isInstallmentListExpanded, setIsInstallmentListExpanded] = useState(false)
 
-  const visibleFixedCosts = fixedCosts.filter((cost) => cost.amountMode !== "percentageOfRevenue")
+  const isAutoTaxCost = (cost: FixedCost) =>
+    cost.id === autoTaxFixedCost?.id ||
+    cost.amountMode === "percentageOfRevenue" ||
+    (cost.categoryId === "impostos-empresa" && cost.subcategoryId === "das")
+
+  const visibleFixedCosts = fixedCosts.filter((cost) => !isAutoTaxCost(cost))
   const endedFixedCount = visibleFixedCosts.filter((cost) => cost.endMonth).length
   const listedFixedCosts = visibleFixedCosts.filter((cost) => showEndedFixed || !cost.endMonth)
 
@@ -946,6 +1079,53 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
                 </span>
               </label>
             )}
+
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                  <CalendarDays size={14} className="text-zinc-500" />
+                  Feriados em {getMonthLabel(activeMonthKey)}
+                </span>
+                {!holidaysLoading && (
+                  <span className="text-[11px] tabular-nums text-zinc-500">
+                    {holidays.length} {holidays.length === 1 ? "feriado" : "feriados"}
+                  </span>
+                )}
+              </div>
+
+              {holidaysLoading ? (
+                <p className="mt-1.5 text-xs text-zinc-500">Carregando feriados...</p>
+              ) : holidays.length === 0 ? (
+                <p className="mt-1.5 text-xs text-zinc-500">
+                  Nenhum feriado nacional neste mês.
+                </p>
+              ) : (
+                <ul className="mt-2 grid gap-1.5">
+                  {holidays.map((holiday) => {
+                    const { label, isWeekend } = formatHolidayDate(holiday.date)
+                    return (
+                      <li
+                        key={`${holiday.date}-${holiday.name}`}
+                        className="flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="truncate text-zinc-300" title={holiday.name}>
+                          {holiday.name}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] tabular-nums ${
+                            isWeekend
+                              ? "bg-zinc-900 text-zinc-500"
+                              : "bg-amber-500/10 text-amber-300"
+                          }`}
+                        >
+                          {label}
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
           </div>
 
           <div className="mt-4 border-t border-zinc-800 pt-4">
@@ -1005,28 +1185,73 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
 
           {contractConfig.incomeMode === "pj" && (
             <div className="mt-4 border-t border-zinc-800 pt-4">
-              <label className={incomeLabelClassName}>
-                Imposto sobre faturamento (DAS)
-                <div className="relative">
-                  <input
-                    className={`${inputClassName} pr-9`}
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="Ex.: 9,21"
-                    value={autoTaxPercentageInput}
-                    onChange={(event) => setAutoTaxPercentageInput(event.target.value)}
-                    onBlur={() => commitAutoTaxPercentage(autoTaxPercentageInput)}
-                  />
-                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-zinc-500">
-                    %
-                  </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm text-zinc-400">Imposto sobre faturamento (DAS)</span>
+                <button
+                  type="button"
+                  onClick={isManualTaxMode ? handleSwitchToPercentage : handleSwitchToManual}
+                  className="text-xs text-emerald-400 underline-offset-2 transition hover:text-emerald-300 hover:underline"
+                >
+                  {isManualTaxMode ? "Calcular por porcentagem (%)" : "Inserir valor manual"}
+                </button>
+              </div>
+
+              {isManualTaxMode ? (
+                <div className="mt-1.5">
+                  <div className="relative">
+                    <input
+                      ref={manualTaxInputRef}
+                      className={inputClassName}
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="R$ 0,00"
+                      value={autoTaxManualAmountInput}
+                      onChange={(event) =>
+                        setAutoTaxManualAmountInput(formatCurrencyInput(event.target.value))
+                      }
+                      onBlur={() => commitAutoTaxManualAmount(autoTaxManualAmountInput)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.currentTarget.blur()
+                        }
+                      }}
+                    />
+                  </div>
+                  <p className="mt-1.5 text-xs text-zinc-500">
+                    {autoTaxManualAmount > 0
+                      ? `${formatCurrency(autoTaxManualAmount)} fixo todo mês, lançado como gasto fixo.`
+                      : "Deixe em branco para não descontar imposto."}
+                  </p>
                 </div>
-              </label>
-              <p className="mt-1.5 text-xs text-zinc-500">
-                {autoTaxPreviewAmount > 0
-                  ? `≈ ${formatCurrency(autoTaxPreviewAmount)} neste mês, lançado como gasto fixo automático.`
-                  : "Deixe em branco para não descontar imposto."}
-              </p>
+              ) : (
+                <div className="mt-1.5">
+                  <div className="relative">
+                    <input
+                      ref={percentageTaxInputRef}
+                      className={`${inputClassName} pr-9`}
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="Ex.: 9,21"
+                      value={autoTaxPercentageInput}
+                      onChange={(event) => setAutoTaxPercentageInput(event.target.value)}
+                      onBlur={() => commitAutoTaxPercentage(autoTaxPercentageInput)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.currentTarget.blur()
+                        }
+                      }}
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-zinc-500">
+                      %
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-zinc-500">
+                    {autoTaxPreviewAmount > 0
+                      ? `≈ ${formatCurrency(autoTaxPreviewAmount)} neste mês, lançado como gasto fixo automático.`
+                      : "Deixe em branco para não descontar imposto."}
+                  </p>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1034,7 +1259,7 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
         <div className="flex min-w-0 flex-col gap-3">
           <div className="grid grid-cols-2 gap-1 rounded-xl border border-zinc-800 bg-zinc-900 p-1" role="tablist">
             {[
-              { id: 0 as const, label: "Gastos fixos", count: fixedCosts.length },
+              { id: 0 as const, label: "Gastos fixos", count: visibleFixedCosts.length },
               { id: 1 as const, label: "Parcelamentos", count: installmentPlans.length }
             ].map((step) => (
               <button
