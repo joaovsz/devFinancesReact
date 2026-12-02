@@ -54,8 +54,11 @@ export const installmentFormSchema = z
     name: z.string().trim().min(1, "Nome obrigatório.").max(120),
     value: z
       .string()
-      .min(1, "Informe o valor.")
-      .refine((value) => parseCurrencyInput(value) > 0, "Valor total deve ser maior que zero.")
+      .default("")
+      .transform(parseCurrencyInput),
+    installmentValue: z
+      .string()
+      .default("")
       .transform(parseCurrencyInput),
     total: integerInputSchema.pipe(z.number().min(1).max(999)),
     paid: z
@@ -70,6 +73,14 @@ export const installmentFormSchema = z
     startMonth: monthKeySchema
   })
   .superRefine((plan, ctx) => {
+    if (plan.value <= 0 && plan.installmentValue <= 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["value"],
+        message: "Informe o valor total ou o valor da parcela."
+      })
+    }
+
     if (plan.paid >= plan.total) {
       ctx.addIssue({
         code: "custom",

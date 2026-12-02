@@ -38,6 +38,13 @@ import {
   parseCurrencyInput
 } from "../utils/currency-input"
 import {
+  InstallmentAmountSource,
+  roundCurrency,
+  syncInstallmentAmountsFromTotal,
+  syncInstallmentAmountsFromUnit,
+  syncInstallmentAmountsOnCountChange
+} from "../utils/installment-calculator"
+import {
   fixedExpenseFormSchema,
   fixedExpenseSchema,
   installmentFormSchema,
@@ -120,6 +127,7 @@ function getDefaultInstallmentFormValues(
   return {
     name: "",
     value: "",
+    installmentValue: "",
     total: "",
     paid: "0",
     paymentMethod: "cash",
@@ -212,6 +220,7 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
   })
   const installmentForm = watchInstallmentForm()
   const [editingInstallmentId, setEditingInstallmentId] = useState("")
+  const [installmentAmountSource, setInstallmentAmountSource] = useState<InstallmentAmountSource>("total")
   const fixedName = fixedForm.name
   const fixedAmount = fixedForm.amount
   const fixedCategoryId = fixedForm.categoryId
@@ -223,6 +232,7 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
   const fixedCardId = fixedForm.cardId
   const installmentName = installmentForm.name
   const installmentValue = installmentForm.value
+  const installmentUnitValue = installmentForm.installmentValue
   const installmentTotal = installmentForm.total
   const installmentPaid = installmentForm.paid
   const installmentPaymentMethod = installmentForm.paymentMethod
@@ -287,6 +297,41 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
 
   function setInstallmentValue(value: string) {
     updateInstallmentField("value", value)
+  }
+
+  function setInstallmentUnitValue(value: string) {
+    updateInstallmentField("installmentValue", value)
+  }
+
+  function applyInstallmentSyncResult(result: {
+    totalValue: string
+    installmentValue: string
+    source: InstallmentAmountSource
+  }) {
+    setInstallmentAmountSource(result.source)
+    setInstallmentValue(result.totalValue)
+    setInstallmentUnitValue(result.installmentValue)
+  }
+
+  function handleInstallmentTotalValueChange(rawValue: string) {
+    applyInstallmentSyncResult(syncInstallmentAmountsFromTotal(rawValue, installmentTotal))
+  }
+
+  function handleInstallmentUnitValueChange(rawValue: string) {
+    applyInstallmentSyncResult(syncInstallmentAmountsFromUnit(rawValue, installmentTotal))
+  }
+
+  function handleInstallmentCountChange(nextTotal: string) {
+    setInstallmentTotal(nextTotal)
+    const result = syncInstallmentAmountsOnCountChange({
+      totalValue: installmentValue,
+      installmentValue: installmentUnitValue,
+      totalInstallments: nextTotal,
+      source: installmentAmountSource
+    })
+    setInstallmentAmountSource(result.source)
+    setInstallmentValue(result.totalValue)
+    setInstallmentUnitValue(result.installmentValue)
   }
 
   function setInstallmentTotal(value: string | ((current: string) => string)) {
@@ -519,9 +564,9 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
       defaultCategories[0],
     [fixedCategoryId]
   )
-  // The form takes the purchase total; each installment is the total split evenly
   const installmentValuePreview =
-    Math.round(((parseCurrencyInput(installmentValue) || 0) / Math.max(Number(installmentTotal || 1), 1)) * 100) / 100
+    parseCurrencyInput(installmentUnitValue) ||
+    roundCurrency((parseCurrencyInput(installmentValue) || 0) / Math.max(Number(installmentTotal || 1), 1))
   const installmentProgressPreview = useMemo(
     () =>
       getInstallmentProgress(
@@ -646,16 +691,7 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
       return
     }
 
-    setEditingInstallmentId(plan.id)
-    setInstallmentName(plan.name)
-    setInstallmentValue(formatCurrencyFromNumber(plan.installmentValue * plan.totalInstallments))
-    setInstallmentTotal(String(plan.totalInstallments))
-    setInstallmentPaid(String(plan.paidInstallments || 0))
-    setInstallmentPaymentMethod(plan.paymentMethod)
-    setInstallmentCardId(plan.cardId || firstCardId)
-    setInstallmentChargeDay(plan.chargeDay ? String(plan.chargeDay) : "")
-    setInstallmentDueOffsetMonths(String(plan.dueOffsetMonths || 0))
-    setInstallmentStartMonth(plan.startMonth)
+    populateInstallmentFormFromPlan(plan)
   }, [searchParams, installmentPlans, firstCardId])
 
   useEffect(() => {
@@ -819,11 +855,24 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
     })
   }
 
+  function populateInstallmentFormFromPlan(plan: InstallmentPlan) {
+    setEditingInstallmentId(plan.id)
+    setInstallmentName(plan.name)
+    setInstallmentValue(formatCurrencyFromNumber(plan.installmentValue * plan.totalInstallments))
+    setInstallmentUnitValue(formatCurrencyFromNumber(plan.installmentValue))
+    setInstallmentAmountSource("installment")
+    setInstallmentTotal(String(plan.totalInstallments))
+    setInstallmentPaid(String(plan.paidInstallments || 0))
+    setInstallmentPaymentMethod(plan.paymentMethod)
+    setInstallmentCardId(plan.cardId || firstCardId)
+    setInstallmentChargeDay(plan.chargeDay ? String(plan.chargeDay) : "")
+    setInstallmentDueOffsetMonths(String(plan.dueOffsetMonths || 0))
+    setInstallmentStartMonth(plan.startMonth)
+  }
+
   function addInstallmentTotal(amount: number) {
-    setInstallmentTotal((current) => {
-      const nextTotal = Math.max((Number(current) || 0) + amount, 1)
-      return String(nextTotal)
-    })
+    const nextTotal = Math.max((Number(installmentTotal) || 0) + amount, 1)
+    handleInstallmentCountChange(String(nextTotal))
   }
 
   function addInstallment(values: InstallmentFormValues) {
@@ -836,10 +885,17 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
     }
 
     const formData = parsedForm.data
+    const resolvedInstallmentValue =
+      installmentAmountSource === "installment" && formData.installmentValue > 0
+        ? formData.installmentValue
+        : formData.value > 0
+          ? roundCurrency(formData.value / formData.total)
+          : formData.installmentValue
+
     const nextInstallmentPlan = {
       id: editingInstallmentId || crypto.randomUUID(),
       name: formData.name,
-      installmentValue: Math.round((formData.value / formData.total) * 100) / 100,
+      installmentValue: resolvedInstallmentValue,
       totalInstallments: formData.total,
       paidInstallments: formData.paid,
       startMonth: formData.startMonth,
@@ -886,6 +942,7 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
     }
 
     resetInstallmentForm(getDefaultInstallmentFormValues(firstCardId, activeMonthKey))
+    setInstallmentAmountSource("total")
   }
 
   function startEditingInstallment(planId: string) {
@@ -894,16 +951,7 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
       return
     }
 
-    setEditingInstallmentId(plan.id)
-    setInstallmentName(plan.name)
-    setInstallmentValue(formatCurrencyFromNumber(plan.installmentValue * plan.totalInstallments))
-    setInstallmentTotal(String(plan.totalInstallments))
-    setInstallmentPaid(String(plan.paidInstallments || 0))
-    setInstallmentPaymentMethod(plan.paymentMethod)
-    setInstallmentCardId(plan.cardId || firstCardId)
-    setInstallmentChargeDay(plan.chargeDay ? String(plan.chargeDay) : "")
-    setInstallmentDueOffsetMonths(String(plan.dueOffsetMonths || 0))
-    setInstallmentStartMonth(plan.startMonth)
+    populateInstallmentFormFromPlan(plan)
     setWizardStep(1)
     flashSection("installment")
     requestAnimationFrame(() => {
@@ -915,6 +963,8 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
     setEditingInstallmentId("")
     setInstallmentName("")
     setInstallmentValue("")
+    setInstallmentUnitValue("")
+    setInstallmentAmountSource("total")
     setInstallmentTotal("")
     setInstallmentPaid("0")
     setInstallmentChargeDay("")
@@ -1560,7 +1610,7 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
             >
               <h2 className="mb-3 text-base font-semibold text-zinc-100">{editingInstallmentId ? "Editar parcelamento" : "Novo parcelamento"}</h2>
               <form className="grid gap-4" onSubmit={handleSubmitInstallment(addInstallment)}>
-                <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
                   <label className="grid gap-1 text-xs font-medium text-zinc-400">
                     Nome
                     <InputField
@@ -1581,7 +1631,21 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
                       placeholder="R$ 0,00"
                       value={installmentValue}
                       onChange={(event) =>
-                        setInstallmentValue(formatCurrencyInput(event.target.value))
+                        handleInstallmentTotalValueChange(event.target.value)
+                      }
+                    />
+                  </label>
+                  <label className="grid gap-1 text-xs font-medium text-zinc-400">
+                    Valor da parcela
+                    <InputField
+                      className={inputClassName}
+                      icon={BadgeDollarSign}
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="R$ 0,00"
+                      value={installmentUnitValue}
+                      onChange={(event) =>
+                        handleInstallmentUnitValueChange(event.target.value)
                       }
                     />
                   </label>
@@ -1596,7 +1660,7 @@ export const PlanningPage = ({ embedded = false }: PlanningPageProps) => {
                       min="1"
                       placeholder="0"
                       value={installmentTotal}
-                      onChange={(event) => setInstallmentTotal(event.target.value)}
+                      onChange={(event) => handleInstallmentCountChange(event.target.value)}
                     />
                     <div className="flex flex-wrap gap-2 pt-1">
                       {installmentTotalChips.map((amount) => (

@@ -100,6 +100,30 @@ describe("zod form validation", () => {
     }
   })
 
+  it("accepts installment form when only installmentValue and total are provided", () => {
+    const parsed = installmentFormSchema.safeParse({
+      name: "Monitor",
+      value: "",
+      installmentValue: "R$ 150,00",
+      total: "8",
+      paid: "0",
+      paymentMethod: "pix",
+      cardId: "",
+      chargeDay: "",
+      dueOffsetMonths: "0",
+      startMonth: "2026-05"
+    })
+
+    expect(parsed.success).toBe(true)
+    if (parsed.success) {
+      expect(parsed.data).toMatchObject({
+        value: 0,
+        installmentValue: 150,
+        total: 8
+      })
+    }
+  })
+
   it("rejects invalid form values with controlled zod errors", () => {
     const missingCard = fixedExpenseFormSchema.safeParse({
       name: "Streaming",

@@ -15,6 +15,7 @@ export type FixedExpenseFormValues = {
 export type InstallmentFormValues = {
   name: string
   value: string
+  installmentValue: string
   total: string
   paid: string
   paymentMethod: PaymentMethod
