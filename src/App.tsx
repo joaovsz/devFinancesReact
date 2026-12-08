@@ -1,22 +1,41 @@
-import { useCallback, useEffect, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useState } from "react"
 import { Footer } from "./components/Footer"
 import { Header } from "./components/Header"
 import { MagicDock } from "./components/MagicDock"
 import { Navigate, Route, Routes, useLocation } from "react-router-dom"
-import { OverviewPage } from "./pages/OverviewPage"
-import { TransactionsPage } from "./pages/TransactionsPage"
-import { ProjectionsPage } from "./pages/ProjectionsPage"
-import { PlanningPage } from "./pages/PlanningPage"
-import { PlanningWorkspacePage } from "./pages/PlanningWorkspacePage"
-import { GoalsPage } from "./pages/GoalsPage"
-import { SettingsPage } from "./pages/SettingsPage"
 import { LoginPage } from "./components/auth/LoginPage"
 import { useAuth } from "./context/AuthContext"
 import { useSupabaseSync } from "./hooks/useSupabaseSync"
-import { CommerceDashboardPage } from "./modules/commerce/pages/CommerceDashboardPage"
 import { canAccessCommerceModule } from "./utils/featureAccess"
 import { clearBootstrapReloadFlag, pullRemoteSnapshotIfNewer } from "./services/supabase-sync"
 import { useTransactionStore } from "./store/useTransactionStore"
+
+const OverviewPage = lazy(() =>
+  import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage }))
+)
+const TransactionsPage = lazy(() =>
+  import("./pages/TransactionsPage").then((m) => ({ default: m.TransactionsPage }))
+)
+const ProjectionsPage = lazy(() =>
+  import("./pages/ProjectionsPage").then((m) => ({ default: m.ProjectionsPage }))
+)
+const PlanningPage = lazy(() =>
+  import("./pages/PlanningPage").then((m) => ({ default: m.PlanningPage }))
+)
+const PlanningWorkspacePage = lazy(() =>
+  import("./pages/PlanningWorkspacePage").then((m) => ({ default: m.PlanningWorkspacePage }))
+)
+const GoalsPage = lazy(() =>
+  import("./pages/GoalsPage").then((m) => ({ default: m.GoalsPage }))
+)
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
+)
+const CommerceDashboardPage = lazy(() =>
+  import("./modules/commerce/pages/CommerceDashboardPage").then((m) => ({
+    default: m.CommerceDashboardPage
+  }))
+)
 
 export type ColorTheme =
   | "indigo-calm"
@@ -141,29 +160,38 @@ function App() {
             : "pb-[calc(5.5rem+env(safe-area-inset-bottom))]"
         }`}
       >
-        <Routes>
-          <Route path="/login" element={<Navigate to="/" replace />} />
-          <Route path="/" element={<OverviewPage />} />
-          <Route path="/transacoes" element={<TransactionsPage />} />
-          <Route path="/cartoes" element={<Navigate to="/" replace />} />
-          <Route path="/planejamento" element={<PlanningPage />} />
-          <Route path="/compromissos" element={<PlanningWorkspacePage />} />
-          <Route path="/projecoes" element={<ProjectionsPage />} />
-          <Route path="/metas" element={<GoalsPage />} />
-          <Route
-            path="/commerce"
-            element={canAccessCommerce ? <CommerceDashboardPage /> : <Navigate to="/" replace />}
-          />
-          <Route
-            path="/configuracoes"
-            element={
-              <SettingsPage
-                colorTheme={colorTheme}
-                onColorThemeChange={setColorTheme}
-              />
-            }
-          />
-        </Routes>
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6">
+              <div className="h-5 w-36 animate-pulse rounded bg-zinc-800" />
+              <div className="mt-4 h-28 animate-pulse rounded-xl bg-zinc-800/60" />
+            </div>
+          }
+        >
+          <Routes>
+            <Route path="/login" element={<Navigate to="/" replace />} />
+            <Route path="/" element={<OverviewPage />} />
+            <Route path="/transacoes" element={<TransactionsPage />} />
+            <Route path="/cartoes" element={<Navigate to="/" replace />} />
+            <Route path="/planejamento" element={<PlanningPage />} />
+            <Route path="/compromissos" element={<PlanningWorkspacePage />} />
+            <Route path="/projecoes" element={<ProjectionsPage />} />
+            <Route path="/metas" element={<GoalsPage />} />
+            <Route
+              path="/commerce"
+              element={canAccessCommerce ? <CommerceDashboardPage /> : <Navigate to="/" replace />}
+            />
+            <Route
+              path="/configuracoes"
+              element={
+                <SettingsPage
+                  colorTheme={colorTheme}
+                  onColorThemeChange={setColorTheme}
+                />
+              }
+            />
+          </Routes>
+        </Suspense>
       </main>
       {!isTransactionsRoute && !isLoginRoute && <Footer />}
       {!isLoginRoute && <MagicDock theme={theme} canAccessCommerce={canAccessCommerce} />}

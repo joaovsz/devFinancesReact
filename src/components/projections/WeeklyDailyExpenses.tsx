@@ -15,6 +15,7 @@ import { CreditCard } from "../../types/card"
 import { defaultCategories } from "../../data/categories"
 import { formatCurrency } from "../Transactions"
 import { NumberTicker } from "../magic/NumberTicker"
+import { SpendingHeatmap } from "../charts/SpendingHeatmap"
 import {
   computeMonthToDateExpenses,
   computeMonthWeekExpenses,
@@ -187,6 +188,49 @@ export function WeeklyDailyExpenses({
     effectiveOutlierCapValue,
     manuallyExcludedIds
   ])
+
+  const [showCycleInsights, setShowCycleInsights] = useState(false)
+
+  const cycleWeeksData = useMemo(() => {
+    if (!showCycleInsights) {
+      return []
+    }
+    return weeks.map((w) => ({
+      weekNumber: w.weekNumber,
+      summary: computeMonthWeekExpenses({
+        transactions,
+        monthKey: activeMonthKey,
+        weekNumber: w.weekNumber,
+        cards: cycleCards,
+        referenceToday: todayKey,
+        outlierCapValue: effectiveOutlierCapValue,
+        excludedTransactionIds: manuallyExcludedIds
+      })
+    }))
+  }, [
+    showCycleInsights,
+    weeks,
+    transactions,
+    activeMonthKey,
+    cycleCards,
+    todayKey,
+    effectiveOutlierCapValue,
+    manuallyExcludedIds
+  ])
+
+  const cycleHeatmapWeeks = useMemo(
+    () =>
+      cycleWeeksData.map((w) => ({
+        weekNumber: w.weekNumber,
+        label: `Sem ${w.weekNumber}`,
+        days: w.summary.days.map((d) => ({
+          dateKey: d.dateKey,
+          dayLabel: `${d.dayNameShort} ${d.formattedDay}`,
+          amount: d.discretionaryExpense
+        }))
+      })),
+    [cycleWeeksData]
+  )
 
   // Selected day for inspection (defaults to today if present in window, or first day with expense, or latest day)
   const [selectedDateKey, setSelectedDateKey] = useState<string>(() => {
@@ -630,6 +674,30 @@ export function WeeklyDailyExpenses({
               }`}
             />
           </button>
+        )}
+      </div>
+
+      {/* Cycle Insights: Conserto 6 (Uma cor só) */}
+      <div className="mt-4 border-t border-zinc-800 pt-3">
+        <button
+          type="button"
+          onClick={() => setShowCycleInsights((prev) => !prev)}
+          className="flex w-full items-center justify-between text-xs font-medium text-zinc-400 transition hover:text-zinc-200"
+        >
+          <span>Mapa de calor de gastos do ciclo</span>
+          <ChevronDown
+            size={14}
+            className={`transition-transform ${showCycleInsights ? "rotate-180" : ""}`}
+          />
+        </button>
+
+        {showCycleInsights && cycleHeatmapWeeks.length > 0 && (
+          <div className="mt-3">
+            <SpendingHeatmap
+              weeks={cycleHeatmapWeeks}
+              formatCurrency={formatCurrency}
+            />
+          </div>
         )}
       </div>
 

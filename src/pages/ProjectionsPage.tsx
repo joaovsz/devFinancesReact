@@ -6,17 +6,20 @@ import { echarts } from "../utils/echarts"
 import { NumberTicker } from "../components/magic/NumberTicker"
 import { formatCurrency } from "../components/Transactions"
 import { DismissibleInfoCard } from "../components/ui/DismissibleInfoCard"
+import { MonthPicker } from "../components/ui/MonthPicker"
 import { useTransactionStore } from "../store/useTransactionStore"
 import { selectTotalMonthlyContribution, useGoalStore } from "../store/useGoalStore"
 import { fetchBrazilHolidaysByYear } from "../services/calendar"
 import { getWorkingMonthMetrics } from "../utils/business-days"
-import { buildMonthlyPayables } from "../utils/domain/monthly-payments"
 import { WeeklyDailyExpenses } from "../components/projections/WeeklyDailyExpenses"
+import { CategorySmallMultiples } from "../components/charts/CategorySmallMultiples"
+import { CategoryComparisonDumbbell } from "../components/charts/CategoryComparisonDumbbell"
 import { defaultCategories } from "../data/categories"
 import {
   addMonths,
   buildCategorySpendingTimeline,
   buildProjectionTimeline,
+  getCategoryBreakdownForMonth,
   getCltProjectedRevenueForMonth,
   getCurrentMonthKey,
   getDailySpendPaceProjection,
@@ -24,6 +27,7 @@ import {
   getInstallmentRemainingCount,
   getMonthLabel,
   getPjProjectedRevenueForMonth,
+  getSubcategoryBreakdownForMonth,
   INSTALLMENTS_CATEGORY_ID,
   MANUAL_ADJUSTMENT_CATEGORY_ID,
   monthKeyToIndex
@@ -32,17 +36,18 @@ import {
 const CATEGORY_NAME_BY_ID = Object.fromEntries(
   defaultCategories.map((category) => [category.id, category.name])
 )
+const SUBCATEGORY_NAME_BY_ID: Record<string, Record<string, string>> = Object.fromEntries(
+  defaultCategories.map((category) => [
+    category.id,
+    Object.fromEntries(category.subcategories.map((sub) => [sub.id, sub.name]))
+  ])
+)
 const OTHER_CATEGORIES_ID = "__others__"
 const MAX_CATEGORY_SERIES = 6
-const CATEGORY_CHART_COLORS = [
-  "#a3e635",
-  "#22d3ee",
-  "#f59e0b",
-  "#f97316",
-  "#60a5fa",
-  "#c084fc",
-  "#71717a"
-]
+
+function getSubcategoryDisplayName(categoryId: string, subcategoryId: string) {
+  return SUBCATEGORY_NAME_BY_ID[categoryId]?.[subcategoryId] || subcategoryId
+}
 
 function getCategoryDisplayName(categoryId: string) {
   if (categoryId === INSTALLMENTS_CATEGORY_ID) {
@@ -112,7 +117,6 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
   const transactions = useTransactionStore((state) => state.transactions)
   const fixedCosts = useTransactionStore((state) => state.fixedCosts)
   const installmentPlans = useTransactionStore((state) => state.installmentPlans)
-  const paidPlannedItems = useTransactionStore((state) => state.paidPlannedItems)
   const contractConfig = useTransactionStore((state) => state.contractConfig)
   const goalsMonthlyContribution = useGoalStore(selectTotalMonthlyContribution)
   const currentMonthKey = getCurrentMonthKey()
@@ -342,61 +346,130 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
       ? [...topCategoryIds, OTHER_CATEGORIES_ID]
       : topCategoryIds
   }, [categorySpendingTimeline])
-  const categoryChartOption = useMemo<EChartsOption>(
-    () => ({
-      backgroundColor: "transparent",
-      color: CATEGORY_CHART_COLORS,
-      tooltip: {
-        trigger: "axis",
-        axisPointer: { type: "shadow" },
-        valueFormatter: (value) => formatCurrency(Number(value || 0))
-      },
-      legend: {
-        top: 0,
-        type: "scroll",
-        textStyle: { color: "#a1a1aa", fontSize: 11 }
-      },
-      grid: {
-        left: 16,
-        right: 16,
-        top: 40,
-        bottom: 16,
-        containLabel: true
-      },
-      xAxis: {
-        type: "category",
-        data: categorySpendingTimeline.map((month) => getMonthLabel(month.monthKey)),
-        axisLabel: { color: "#a1a1aa", fontSize: 11 },
-        axisLine: { lineStyle: { color: "#3f3f46" } }
-      },
-      yAxis: {
-        type: "value",
-        axisLabel: {
-          color: "#a1a1aa",
-          formatter: (value: number) => `R$ ${Math.round(value).toLocaleString("pt-BR")}`
-        },
-        splitLine: { lineStyle: { color: "#27272a" } }
-      },
-      series: categoryChartSeriesIds.map((categoryId) => ({
-        name: getCategoryDisplayName(categoryId),
-        type: "bar",
-        stack: "categorias",
-        barMaxWidth: 42,
-        data: categorySpendingTimeline.map((month) => {
-          if (categoryId !== OTHER_CATEGORIES_ID) {
-            return month.categories[categoryId] || 0
-          }
 
-          const topIds = new Set(categoryChartSeriesIds)
-          return Object.entries(month.categories).reduce(
-            (sum, [id, amount]) => (topIds.has(id) ? sum : sum + amount),
-            0
-          )
-        })
+  // Compare only the last 2 COMPLETED months (excluding fixed costs & the in-progress current month)
+  const lastClosedMonthKey = useMemo(() => addMonths(getCurrentMonthKey(), -1), [])
+  const previousClosedMonthKey = useMemo(() => addMonths(getCurrentMonthKey(), -2), [])
+
+  const closedMonthsCategoryTotals = useMemo(() => {
+    const prevMap = getCategoryBreakdownForMonth({
+      cards,
+      transactions,
+      fixedCosts: [],
+      installmentPlans: [],
+      monthKey: previousClosedMonthKey,
+      contractConfig
+    })
+    const currMap = getCategoryBreakdownForMonth({
+      cards,
+      transactions,
+      fixedCosts: [],
+      installmentPlans: [],
+      monthKey: lastClosedMonthKey,
+      contractConfig
+    })
+
+    const allCategoryIds = Array.from(
+      new Set([...Object.keys(prevMap), ...Object.keys(currMap)])
+    )
+      .filter(
+        (id) => id !== INSTALLMENTS_CATEGORY_ID && id !== MANUAL_ADJUSTMENT_CATEGORY_ID
+      )
+      .map((id) => ({
+        id,
+        name: getCategoryDisplayName(id),
+        previous: prevMap[id] || 0,
+        current: currMap[id] || 0
       }))
-    }),
-    [categorySpendingTimeline, categoryChartSeriesIds]
+      .filter((item) => item.previous > 0 || item.current > 0)
+      .sort((a, b) => b.current + b.previous - (a.current + a.previous))
+
+    return allCategoryIds
+  }, [cards, transactions, previousClosedMonthKey, lastClosedMonthKey, contractConfig])
+
+  const drillableClosedCategories = useMemo(
+    () =>
+      closedMonthsCategoryTotals.filter(
+        (item) =>
+          item.id !== INSTALLMENTS_CATEGORY_ID && item.id !== MANUAL_ADJUSTMENT_CATEGORY_ID
+      ),
+    [closedMonthsCategoryTotals]
   )
+
+  const [selectedClosedCategoryId, setSelectedClosedCategoryId] = useState<string>("")
+
+  const effectiveClosedCategoryId = useMemo(() => {
+    if (selectedClosedCategoryId === "__all__") {
+      return "__all__"
+    }
+    if (
+      selectedClosedCategoryId &&
+      drillableClosedCategories.some((c) => c.id === selectedClosedCategoryId)
+    ) {
+      return selectedClosedCategoryId
+    }
+    return drillableClosedCategories[0]?.id ?? "__all__"
+  }, [selectedClosedCategoryId, drillableClosedCategories])
+
+  const closedComparisonItems = useMemo(() => {
+    if (effectiveClosedCategoryId === "__all__") {
+      return closedMonthsCategoryTotals
+    }
+
+    const prevSubs = getSubcategoryBreakdownForMonth({
+      cards,
+      transactions,
+      fixedCosts: [],
+      monthKey: previousClosedMonthKey,
+      categoryId: effectiveClosedCategoryId,
+      contractConfig
+    })
+    const currSubs = getSubcategoryBreakdownForMonth({
+      cards,
+      transactions,
+      fixedCosts: [],
+      monthKey: lastClosedMonthKey,
+      categoryId: effectiveClosedCategoryId,
+      contractConfig
+    })
+
+    return Array.from(new Set([...Object.keys(prevSubs), ...Object.keys(currSubs)]))
+      .map((subId) => ({
+        id: subId,
+        name: getSubcategoryDisplayName(effectiveClosedCategoryId, subId),
+        previous: prevSubs[subId] || 0,
+        current: currSubs[subId] || 0
+      }))
+      .filter((item) => item.previous > 0 || item.current > 0)
+  }, [
+    effectiveClosedCategoryId,
+    closedMonthsCategoryTotals,
+    cards,
+    transactions,
+    previousClosedMonthKey,
+    lastClosedMonthKey,
+    contractConfig
+  ])
+
+  const closedComparisonHighlight = useMemo(() => {
+    if (closedComparisonItems.length === 0) {
+      return null
+    }
+    let topIncrease: { name: string; diff: number } | null = null
+    let topDecrease: { name: string; diff: number } | null = null
+
+    for (const item of closedComparisonItems) {
+      const diff = item.current - item.previous
+      if (diff > 0.01 && (!topIncrease || diff > topIncrease.diff)) {
+        topIncrease = { name: item.name, diff }
+      }
+      if (diff < -0.01 && (!topDecrease || diff < topDecrease.diff)) {
+        topDecrease = { name: item.name, diff }
+      }
+    }
+
+    return { topIncrease, topDecrease }
+  }, [closedComparisonItems])
   const installmentTimelineRows = useMemo(() => {
     if (monthKeys.length === 0) {
       return []
@@ -428,6 +501,28 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
       .filter((row): row is NonNullable<typeof row> => row !== null)
       .sort((left, right) => left.endIndex - right.endIndex || left.startIndex - right.startIndex)
   }, [installmentPlans, monthKeys, targetMonth])
+function formatShortMonthLabel(monthKey: string) {
+  if (!monthKey) return ""
+  const [year, month] = monthKey.split("-")
+  const date = new Date(Number(year), Number(month) - 1, 1)
+  return new Intl.DateTimeFormat("pt-BR", {
+    month: "short",
+    year: "2-digit"
+  })
+    .format(date)
+    .replace(" de ", "/")
+    .replace(".", "")
+}
+
+  const activeMonthlyInstallmentsTotal = useMemo(
+    () =>
+      installmentTimelineRows.reduce(
+        (sum, row) => (row.startIndex === 0 ? sum + row.installmentValue : sum),
+        0
+      ),
+    [installmentTimelineRows]
+  )
+
   const installmentGanttOption = useMemo<EChartsOption>(
     () => ({
       backgroundColor: "transparent",
@@ -447,7 +542,7 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
           return `${row.name}<br/>${formatCurrency(row.installmentValue)}/mês · ${row.totalInstallments}x total · ${row.remainingCount} restante(s)`
         }
       },
-      grid: { left: 16, right: 16, top: 8, bottom: 24, containLabel: true },
+      grid: { left: 16, right: 112, top: 8, bottom: 24, containLabel: true },
       xAxis: {
         type: "value",
         min: 0,
@@ -456,7 +551,7 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
         axisLabel: {
           color: "#a1a1aa",
           fontSize: 11,
-          formatter: (value: number) => getMonthLabel(monthKeys[value] || "")
+          formatter: (value: number) => formatShortMonthLabel(monthKeys[value] || "")
         },
         splitLine: { lineStyle: { color: "#27272a" } }
       },
@@ -481,18 +576,25 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
           type: "bar",
           stack: "gantt",
           barWidth: 14,
-          itemStyle: { color: "#22d3ee", borderRadius: 4 },
           label: {
             show: true,
-            position: "insideLeft",
-            color: "#0f172a",
+            position: "right",
+            color: "#d4d4d8",
             fontSize: 11,
             formatter: (params: unknown) => {
               const { dataIndex } = params as { dataIndex: number }
-              return formatCurrency(installmentTimelineRows[dataIndex]?.installmentValue || 0)
+              const row = installmentTimelineRows[dataIndex]
+              if (!row) return ""
+              return `${formatCurrency(row.installmentValue)} · ${row.remainingCount}x`
             }
           },
-          data: installmentTimelineRows.map((row) => row.endIndex - row.startIndex + 1)
+          data: installmentTimelineRows.map((row) => ({
+            value: row.endIndex - row.startIndex + 1,
+            itemStyle: {
+              color: row.remainingCount <= 2 ? "#10b981" : "#818cf8",
+              borderRadius: 4
+            }
+          }))
         }
       ]
     }),
@@ -554,78 +656,24 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
       nextEndingTotal: nextEnding.reduce((sum, item) => sum + item.value, 0)
     }
   }, [installmentPlans, targetMonth])
-  const biggestCommitmentsInsight = useMemo(() => {
-    const referenceDate =
-      targetMonth === currentMonthKey
-        ? new Date().toISOString().slice(0, 10)
-        : `${targetMonth}-28`
-    const payables = buildMonthlyPayables({
-      cards,
-      transactions,
-      fixedCosts,
-      installmentPlans,
-      monthKey: targetMonth,
-      paidPlannedItems,
-      referenceDate
-    })
 
-    return payables.sort((left, right) => right.amount - left.amount).slice(0, 2)
-  }, [
-    cards,
-    transactions,
-    fixedCosts,
-    installmentPlans,
-    targetMonth,
-    paidPlannedItems,
-    currentMonthKey
-  ])
-  const commitmentsPressureInsight = useMemo(() => {
-    const monthsWithRevenue = timeline.filter((item) => item.projectedRevenue > 0)
-    if (monthsWithRevenue.length === 0) {
-      return null
-    }
-
-    const averageRatio =
-      monthsWithRevenue.reduce(
-        (sum, item) => sum + item.committedCosts / item.projectedRevenue,
-        0
-      ) / monthsWithRevenue.length
-
-    const peak = monthsWithRevenue.reduce((currentMax, item) => {
-      const ratio = item.committedCosts / item.projectedRevenue
-      if (!currentMax || ratio > currentMax.ratio) {
-        return {
-          monthKey: item.monthKey,
-          ratio
-        }
-      }
-
-      return currentMax
-    }, null as { monthKey: string; ratio: number } | null)
-
-    return {
-      averageRatio,
-      peak
-    }
-  }, [timeline])
-
-  const chartOption = useMemo<EChartsOption>(
+  const cashflowChartOption = useMemo<EChartsOption>(
     () => ({
       backgroundColor: "transparent",
-      color: ["#a3e635", "#f59e0b", "#22d3ee", "#f97316", "#60a5fa"],
+      color: ["#f43f5e", "#10b981", "#22d3ee"],
       tooltip: {
         trigger: "axis",
         valueFormatter: (value) => formatCurrency(Number(value || 0))
       },
       legend: {
         top: 0,
-        textStyle: { color: "#a1a1aa", fontSize: 12 }
+        textStyle: { color: "#a1a1aa", fontSize: 11 }
       },
       grid: {
-        left: 16,
-        right: 16,
-        top: 48,
-        bottom: 16,
+        left: 12,
+        right: 12,
+        top: 40,
+        bottom: 12,
         containLabel: true
       },
       xAxis: {
@@ -634,24 +682,14 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
         axisLabel: { color: "#a1a1aa", fontSize: 11 },
         axisLine: { lineStyle: { color: "#3f3f46" } }
       },
-      yAxis: [
-        {
-          type: "value",
-          axisLabel: {
-            color: "#a1a1aa",
-            formatter: (value: number) => `R$ ${Math.round(value).toLocaleString("pt-BR")}`
-          },
-          splitLine: { lineStyle: { color: "#27272a" } }
+      yAxis: {
+        type: "value",
+        axisLabel: {
+          color: "#a1a1aa",
+          formatter: (value: number) => `R$ ${Math.round(value).toLocaleString("pt-BR")}`
         },
-        {
-          type: "value",
-          axisLabel: {
-            color: "#a1a1aa",
-            formatter: (value: number) => `R$ ${Math.round(value).toLocaleString("pt-BR")}`
-          },
-          splitLine: { show: false }
-        }
-      ],
+        splitLine: { lineStyle: { color: "#27272a" } }
+      },
       series: [
         {
           name: "Compromissos",
@@ -659,37 +697,94 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
           smooth: true,
           data: visibleTimeline.map((item) => item.committedCosts),
           lineStyle: { width: 2 },
-          symbolSize: 7
+          symbolSize: 6
         },
         {
           name: contractConfig.incomeMode === "pj" ? "Receita PJ" : "Receita CLT",
           type: "line",
           smooth: true,
           data: visibleTimeline.map((item) => item.projectedRevenue),
-          lineStyle: { width: 2 },
+          lineStyle: { width: 2.5 },
           symbolSize: 6
         },
         {
-          name: "Sobra do mês (estimada)",
+          name: "Sobra estimada",
           type: "line",
           smooth: true,
           data: visibleTimeline.map((item) => item.projectedLeftover),
-          areaStyle: { opacity: 0.15 },
-          lineStyle: { width: 3 },
-          symbolSize: 7
-        },
-        {
-          name: "Saldo acumulado",
-          type: "line",
-          yAxisIndex: 1,
-          smooth: true,
-          data: visibleTimeline.map((item) => item.cumulativeBalance),
-          lineStyle: { width: 2 },
+          areaStyle: { opacity: 0.12 },
+          lineStyle: { width: 2.5 },
           symbolSize: 6
         }
       ]
     }),
     [visibleTimeline, contractConfig.incomeMode]
+  )
+
+  const cumulativeBalanceChartOption = useMemo<EChartsOption>(
+    () => {
+      const lastIndex = visibleTimeline.length - 1
+      return {
+        backgroundColor: "transparent",
+        tooltip: {
+          trigger: "axis",
+          axisPointer: { type: "shadow" },
+          valueFormatter: (value) => formatCurrency(Number(value || 0))
+        },
+        grid: {
+          left: 12,
+          right: 12,
+          top: 28,
+          bottom: 12,
+          containLabel: true
+        },
+        xAxis: {
+          type: "category",
+          data: visibleTimeline.map((item) => getMonthLabel(item.monthKey)),
+          axisLabel: { color: "#a1a1aa", fontSize: 11 },
+          axisLine: { lineStyle: { color: "#3f3f46" } }
+        },
+        yAxis: {
+          type: "value",
+          axisLabel: {
+            color: "#a1a1aa",
+            formatter: (value: number) => `R$ ${Math.round(value).toLocaleString("pt-BR")}`
+          },
+          splitLine: { lineStyle: { color: "#27272a" } }
+        },
+        series: [
+          {
+            name: "Saldo acumulado",
+            type: "bar",
+            barMaxWidth: 36,
+            data: visibleTimeline.map((item, idx) => ({
+              value: item.cumulativeBalance,
+              itemStyle: {
+                borderRadius: [6, 6, 0, 0],
+                color:
+                  idx === lastIndex
+                    ? item.cumulativeBalance >= 0
+                      ? "#818cf8"
+                      : "#f43f5e"
+                    : "rgba(161, 161, 170, 0.35)"
+              },
+              label:
+                idx === 0 || idx === lastIndex
+                  ? {
+                      show: true,
+                      position: item.cumulativeBalance >= 0 ? "top" : "bottom",
+                      color: idx === lastIndex ? "#c7d2fe" : "#a1a1aa",
+                      fontSize: 11,
+                      fontWeight: idx === lastIndex ? 600 : 400,
+                      formatter: () => formatCurrency(item.cumulativeBalance)
+                    }
+                  : { show: false }
+            }))
+          }
+        ]
+      }
+    },
+    [visibleTimeline]
   )
 
   return (
@@ -716,11 +811,12 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
             </p>
           </div>
         )}
-        <input
-          className="h-10 rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-sm text-zinc-100 outline-none"
-          type="month"
+        <MonthPicker
           value={targetMonth}
-          onChange={(event) => setTargetMonth(event.target.value)}
+          onChange={setTargetMonth}
+          onReset={() => setTargetMonth(currentMonthKey)}
+          ariaLabel="Mês inicial da projeção"
+          title="Mês inicial da projeção"
         />
       </div>
 
@@ -806,100 +902,54 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 md:p-4">
-          <div className="text-xs uppercase tracking-wide text-zinc-400">Virada dos parcelamentos</div>
-          <div className="mt-2 space-y-3">
-            {installmentEndingInsight.currentEnding.length > 0 ? (
-              <div>
-                <p className="text-sm text-zinc-200">
-                  Em <span className="font-semibold text-zinc-100">{getMonthLabel(installmentEndingInsight.currentMonthKey)}</span>, acabam{" "}
-                  <span className="font-semibold text-emerald-300">
-                    {formatCurrency(installmentEndingInsight.currentEndingTotal)}/mês
-                  </span>
-                  .
-                </p>
-                <p className="mt-2 text-xs text-zinc-500">
-                  {installmentEndingInsight.currentEnding.map((item) => item.name).join(" · ")}.
-                </p>
-              </div>
-            ) : (
-              <p className="text-sm text-zinc-400">
-                Nenhuma parcela termina em {getMonthLabel(installmentEndingInsight.currentMonthKey)}.
-              </p>
-            )}
-
-            {installmentEndingInsight.nextEnding.length > 0 && (
-              <div>
-                <p className="text-sm text-zinc-200">
-                  No mês seguinte, <span className="font-semibold text-zinc-100">{getMonthLabel(installmentEndingInsight.nextMonthKey)}</span>, deixam de pesar{" "}
-                  <span className="font-semibold text-emerald-300">
-                    {formatCurrency(installmentEndingInsight.nextEndingTotal)}/mês
-                  </span>
-                  .
-                </p>
-                <p className="mt-2 text-xs text-zinc-500">
-                  {installmentEndingInsight.nextEnding.map((item) => item.name).join(" · ")}.
-                </p>
-              </div>
-            )}
-
-            {!installmentEndingInsight.nextEnding.length && installmentDropInsight && (
-              <p className="text-sm text-zinc-400">
-                Próxima queda relevante em{" "}
-                <span className="font-semibold text-zinc-200">
-                  {getMonthLabel(installmentDropInsight.monthKey)}
-                </span>{" "}
-                com redução de{" "}
-                <span className="font-semibold text-emerald-300">
-                  {formatCurrency(installmentDropInsight.dropAmount)}/mês
-                </span>
-                .
-              </p>
-            )}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 md:p-4">
-          <div className="text-xs uppercase tracking-wide text-zinc-400">Pressão de compromissos</div>
-          {commitmentsPressureInsight ? (
-            <div className="mt-1 space-y-3">
+      <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 md:p-4">
+        <div className="text-xs uppercase tracking-wide text-zinc-400">Virada dos parcelamentos</div>
+        <div className="mt-2 space-y-3">
+          {installmentEndingInsight.currentEnding.length > 0 ? (
+            <div>
               <p className="text-sm text-zinc-200">
-                Em média, compromissos consomem{" "}
-                <span className="font-semibold text-zinc-100">
-                  {(commitmentsPressureInsight.averageRatio * 100).toFixed(1)}%
-                </span>{" "}
-                da receita projetada. Pico em{" "}
-                <span className="font-semibold text-zinc-100">
-                  {commitmentsPressureInsight.peak
-                    ? getMonthLabel(commitmentsPressureInsight.peak.monthKey)
-                    : "-"}
-                </span>{" "}
-                com{" "}
-                <span className="font-semibold text-amber-300">
-                  {commitmentsPressureInsight.peak
-                    ? (commitmentsPressureInsight.peak.ratio * 100).toFixed(1)
-                    : "0.0"}
-                  %
+                Em <span className="font-semibold text-zinc-100">{getMonthLabel(installmentEndingInsight.currentMonthKey)}</span>, acabam{" "}
+                <span className="font-semibold text-emerald-300">
+                  {formatCurrency(installmentEndingInsight.currentEndingTotal)}/mês
                 </span>
                 .
               </p>
-              {biggestCommitmentsInsight.length > 0 && (
-                <p className="text-xs text-zinc-500">
-                  Em {getMonthLabel(targetMonth)}, os maiores pesos são{" "}
-                  {biggestCommitmentsInsight
-                    .map(
-                      (item) =>
-                        `${item.label} (${formatCurrency(item.amount)})`
-                    )
-                    .join(" e ")}
-                  .
-                </p>
-              )}
+              <p className="mt-2 text-xs text-zinc-500">
+                {installmentEndingInsight.currentEnding.map((item) => item.name).join(" · ")}.
+              </p>
             </div>
           ) : (
-            <p className="mt-1 text-sm text-zinc-400">
-              Sem receita projetada para calcular pressão no período.
+            <p className="text-sm text-zinc-400">
+              Nenhuma parcela termina em {getMonthLabel(installmentEndingInsight.currentMonthKey)}.
+            </p>
+          )}
+
+          {installmentEndingInsight.nextEnding.length > 0 && (
+            <div>
+              <p className="text-sm text-zinc-200">
+                No mês seguinte, <span className="font-semibold text-zinc-100">{getMonthLabel(installmentEndingInsight.nextMonthKey)}</span>, deixam de pesar{" "}
+                <span className="font-semibold text-emerald-300">
+                  {formatCurrency(installmentEndingInsight.nextEndingTotal)}/mês
+                </span>
+                .
+              </p>
+              <p className="mt-2 text-xs text-zinc-500">
+                {installmentEndingInsight.nextEnding.map((item) => item.name).join(" · ")}.
+              </p>
+            </div>
+          )}
+
+          {!installmentEndingInsight.nextEnding.length && installmentDropInsight && (
+            <p className="text-sm text-zinc-400">
+              Próxima queda relevante em{" "}
+              <span className="font-semibold text-zinc-200">
+                {getMonthLabel(installmentDropInsight.monthKey)}
+              </span>{" "}
+              com redução de{" "}
+              <span className="font-semibold text-emerald-300">
+                {formatCurrency(installmentDropInsight.dropAmount)}/mês
+              </span>
+              .
             </p>
           )}
         </div>
@@ -925,7 +975,7 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
       <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 md:p-4">
         <div className="mb-3 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
           <h2 className="text-sm font-semibold text-zinc-100">
-            Evolução mensal ({isMobile ? "tabela" : "gráfico"})
+            Evolução mensal ({isMobile ? "resumo mensal" : "gráfico"})
           </h2>
           <div className="grid grid-cols-1 gap-2 md:flex">
             <SelectField
@@ -940,36 +990,77 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
           </div>
         </div>
         {!isMobile ? (
-          <ReactEChartsCore
-            echarts={echarts}
-            option={chartOption}
-            style={{ height: 280, width: "100%" }}
-            notMerge
-            lazyUpdate
-          />
-        ) : (
-          <div className="overflow-x-auto">
-            <div className="min-w-[680px]">
-              <div className="grid grid-cols-5 border-b border-zinc-800 px-2 py-2 text-[11px] uppercase tracking-wide text-zinc-400">
-                <span>Mês</span>
-                <span>Compromissos</span>
-                <span>Receita</span>
-                <span>Sobra proj.</span>
-                <span>Saldo acum.</span>
-              </div>
-              {visibleTimeline.map((item) => (
-                <div
-                  key={item.monthKey}
-                  className="grid grid-cols-5 border-b border-zinc-800/70 px-2 py-2 text-xs text-zinc-200 last:border-b-0"
-                >
-                  <span>{getMonthLabel(item.monthKey)}</span>
-                  <span>{formatCurrency(item.committedCosts)}</span>
-                  <span>{formatCurrency(item.projectedRevenue)}</span>
-                  <span>{formatCurrency(item.projectedLeftover)}</span>
-                  <span>{formatCurrency(item.cumulativeBalance)}</span>
-                </div>
-              ))}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-3">
+              <p className="mb-1 text-xs font-medium text-zinc-300">
+                Fluxo mensal (Receita, Compromissos e Sobra)
+              </p>
+              <ReactEChartsCore
+                echarts={echarts}
+                option={cashflowChartOption}
+                style={{ height: 260, width: "100%" }}
+                notMerge
+                lazyUpdate
+              />
             </div>
+            <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-3">
+              <p className="mb-1 text-xs font-medium text-zinc-300">
+                Saldo acumulado (eixo próprio)
+              </p>
+              <ReactEChartsCore
+                echarts={echarts}
+                option={cumulativeBalanceChartOption}
+                style={{ height: 260, width: "100%" }}
+                notMerge
+                lazyUpdate
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5">
+            {visibleTimeline.map((item) => (
+              <div
+                key={item.monthKey}
+                className="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-3"
+              >
+                <div className="mb-2 flex items-center justify-between gap-2 border-b border-zinc-800/70 pb-1.5">
+                  <span className="text-xs font-semibold capitalize text-zinc-100">
+                    {getMonthLabel(item.monthKey)}
+                  </span>
+                  <span
+                    className={`text-xs font-semibold tabular-nums ${
+                      item.projectedLeftover >= 0 ? "text-emerald-400" : "text-rose-400"
+                    }`}
+                  >
+                    Sobra: {formatCurrency(item.projectedLeftover)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-[11px]">
+                  <div>
+                    <p className="text-zinc-500">Receita</p>
+                    <p className="font-semibold tabular-nums text-zinc-200">
+                      {formatCurrency(item.projectedRevenue)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-zinc-500">Compromissos</p>
+                    <p className="font-semibold tabular-nums text-zinc-200">
+                      {formatCurrency(item.committedCosts)}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-zinc-500">Saldo acum.</p>
+                    <p
+                      className={`font-semibold tabular-nums ${
+                        item.cumulativeBalance >= 0 ? "text-indigo-300" : "text-rose-400"
+                      }`}
+                    >
+                      {formatCurrency(item.cumulativeBalance)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -993,13 +1084,106 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
           </SelectField>
         </div>
         {categorySpendingTimeline.some((month) => Object.keys(month.categories).length > 0) ? (
-          <ReactEChartsCore
-            echarts={echarts}
-            option={categoryChartOption}
-            style={{ height: 280, width: "100%" }}
-            notMerge
-            lazyUpdate
-          />
+          <div className="flex flex-col gap-5">
+            <CategorySmallMultiples
+              timeline={categorySpendingTimeline}
+              categoryIds={categoryChartSeriesIds}
+              otherCategoryId={OTHER_CATEGORIES_ID}
+              selectedCategoryId={effectiveClosedCategoryId}
+              onSelectCategory={(categoryId) => {
+                if (drillableClosedCategories.some((c) => c.id === categoryId)) {
+                  setSelectedClosedCategoryId(categoryId)
+                }
+              }}
+              getCategoryName={getCategoryDisplayName}
+              getMonthLabel={getMonthLabel}
+              formatCurrency={formatCurrency}
+            />
+
+            {closedMonthsCategoryTotals.length > 0 && (
+              <div className="border-t border-zinc-800 pt-4">
+                <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-300">
+                      Detalhamento dos últimos 2 meses fechados
+                    </h3>
+                    <p className="text-[11px] text-zinc-500">
+                      {getMonthLabel(previousClosedMonthKey)} → {getMonthLabel(lastClosedMonthKey)} (exclui gastos fixos e o mês em andamento).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mb-3 flex flex-wrap gap-1.5">
+                  {drillableClosedCategories.slice(0, 6).map((cat) => {
+                    const active = effectiveClosedCategoryId === cat.id
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSelectedClosedCategoryId(cat.id)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                          active
+                            ? "border-indigo-500/60 bg-indigo-500/15 text-indigo-300"
+                            : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                        }`}
+                      >
+                        {cat.name}
+                      </button>
+                    )
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedClosedCategoryId("__all__")}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                      effectiveClosedCategoryId === "__all__"
+                        ? "border-indigo-500/60 bg-indigo-500/15 text-indigo-300"
+                        : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                    }`}
+                  >
+                    Todas as categorias
+                  </button>
+                </div>
+
+                {closedComparisonHighlight &&
+                  (closedComparisonHighlight.topIncrease ||
+                    closedComparisonHighlight.topDecrease) && (
+                    <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-3 py-2 text-xs">
+                      {closedComparisonHighlight.topIncrease && (
+                        <span className="text-zinc-300">
+                          Maior alta:{" "}
+                          <strong className="text-rose-400">
+                            {closedComparisonHighlight.topIncrease.name} (+
+                            {formatCurrency(closedComparisonHighlight.topIncrease.diff)})
+                          </strong>
+                        </span>
+                      )}
+                      {closedComparisonHighlight.topDecrease && (
+                        <span className="text-zinc-300">
+                          Maior redução:{" "}
+                          <strong className="text-emerald-400">
+                            {closedComparisonHighlight.topDecrease.name} (
+                            {formatCurrency(closedComparisonHighlight.topDecrease.diff)})
+                          </strong>
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                {closedComparisonItems.length > 0 ? (
+                  <CategoryComparisonDumbbell
+                    items={closedComparisonItems}
+                    currentLabel={getMonthLabel(lastClosedMonthKey)}
+                    previousLabel={getMonthLabel(previousClosedMonthKey)}
+                    formatCurrency={formatCurrency}
+                  />
+                ) : (
+                  <p className="py-3 text-xs text-zinc-500">
+                    Sem subcategorias registradas para esta categoria nesses dois meses.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         ) : (
           <p className="py-6 text-center text-sm text-zinc-400">
             Sem gastos registrados no período selecionado.
@@ -1008,11 +1192,28 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
       </div>
 
       <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 md:p-4">
-        <div className="mb-3">
-          <h2 className="text-sm font-semibold text-zinc-100">Linha do tempo dos parcelamentos</h2>
-          <p className="text-xs text-zinc-500">
-            Quando cada parcelamento ativo termina, a partir de {getMonthLabel(monthKeys[0])}.
-          </p>
+        <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-100">Linha do tempo dos parcelamentos</h2>
+            <p className="text-xs text-zinc-500">
+              Quando cada parcelamento ativo termina, a partir de {getMonthLabel(monthKeys[0])}.
+            </p>
+          </div>
+          {installmentTimelineRows.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
+                Termina em até 2 meses
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                <span className="h-2.5 w-2.5 rounded-sm bg-indigo-400" />
+                Em andamento
+              </span>
+              <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 font-semibold tabular-nums text-zinc-100">
+                Total ativo: {formatCurrency(activeMonthlyInstallmentsTotal)}/mês
+              </span>
+            </div>
+          )}
         </div>
         {installmentTimelineRows.length > 0 ? (
           <>
@@ -1048,7 +1249,11 @@ export const ProjectionsPage = ({ embedded = false }: ProjectionsPageProps) => {
                       <span
                         key={monthKey}
                         className={`h-1.5 rounded-sm ${
-                          index >= row.startIndex && index <= row.endIndex ? "bg-sky-400" : "bg-zinc-800"
+                          index >= row.startIndex && index <= row.endIndex
+                            ? row.remainingCount <= 2
+                              ? "bg-emerald-500"
+                              : "bg-indigo-400"
+                            : "bg-zinc-800"
                         }`}
                       />
                     ))}

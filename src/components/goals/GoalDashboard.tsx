@@ -4,6 +4,7 @@ import { Building2, ChevronDown, Landmark, PiggyBank, Info, Target, X } from "lu
 import { GoalCard } from "./GoalCard"
 import { GoalModal } from "./GoalModal"
 import { OverloadBanner } from "./OverloadBanner"
+import { TargetProgressBar } from "../charts/TargetProgressBar"
 import {
   selectTotalGoalsSaved,
   selectTotalGoalsTarget,
@@ -17,7 +18,6 @@ import {
   formatCurrencyInput,
   parseCurrencyInput
 } from "../../utils/currency-input"
-import { calculateGoalProgress } from "../../utils/goalProjections"
 
 const selectClassName =
   "w-full appearance-none rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/30"
@@ -80,7 +80,6 @@ export const GoalDashboard = () => {
     width: 0
   })
 
-  const overallProgress = calculateGoalProgress(totalTarget, totalSaved)
   const completedGoalsCount = useMemo(
     () =>
       goals.filter((goal) => goal.targetAmount > 0 && goal.currentSaved >= goal.targetAmount)
@@ -354,37 +353,21 @@ export const GoalDashboard = () => {
         </article>
 
         <article className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5 lg:col-span-4">
-          <div className="text-xs uppercase tracking-wide text-zinc-400">
+          <div className="mb-2 text-xs uppercase tracking-wide text-zinc-400">
             Progresso consolidado
           </div>
-          <p className="mt-1 text-3xl font-semibold text-emerald-400">
-            {Math.round(overallProgress)}%
-          </p>
-          <div className="mt-4 h-2 rounded-full bg-zinc-800">
-            <div
-              className="h-2 rounded-full bg-emerald-500"
-              style={{ width: `${overallProgress}%` }}
-            />
-          </div>
-          <div className="mt-4 grid gap-2 text-xs text-zinc-300">
-            <p>
-              Guardado:{" "}
-              <span className="font-semibold text-zinc-100">
-                {formatCurrencyFromNumber(totalSaved)}
-              </span>
-            </p>
-            <p>
-              Valor total das metas:{" "}
-              <span className="font-semibold text-zinc-100">
-                {formatCurrencyFromNumber(totalTarget)}
-              </span>
-            </p>
-            <p>
-              Metas concluídas:{" "}
-              <span className="font-semibold text-emerald-300">
-                {completedGoalsCount}/{goals.length}
-              </span>
-            </p>
+          <TargetProgressBar
+            currentValue={totalSaved}
+            targetValue={totalTarget}
+            heroSubtitle="guardados no total das metas"
+            targetLabel="meta"
+            variant="goal"
+          />
+          <div className="mt-2 border-t border-zinc-800 pt-2.5 text-xs text-zinc-400">
+            Metas concluídas:{" "}
+            <span className="font-semibold text-emerald-300">
+              {completedGoalsCount}/{goals.length}
+            </span>
           </div>
         </article>
 

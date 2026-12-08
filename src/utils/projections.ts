@@ -1324,6 +1324,96 @@ export function getCategoryBreakdownForMonth(input: {
   return totals
 }
 
+export function getSubcategoryBreakdownForMonth(input: {
+  cards?: CreditCard[]
+  transactions?: Transaction[]
+  fixedCosts: FixedCost[]
+  monthKey: string
+  categoryId: string
+  contractConfig?: ContractConfig
+}): Record<string, number> {
+  const cards = input.cards || []
+  const transactions = input.transactions || []
+  const contractConfig = input.contractConfig
+  const revenueBaseForMonth = contractConfig
+    ? getFixedCostRevenueBaseForMonth({
+        transactions,
+        contractConfig,
+        monthKey: input.monthKey
+      })
+    : 0
+  const resolveFixedCostAmount = (cost: FixedCost) =>
+    contractConfig ? getFixedCostAmountForMonth(cost, revenueBaseForMonth) : cost.amount
+  const totals: Record<string, number> = {}
+  const add = (subcategoryId: string | undefined, amount: number) => {
+    if (!amount) {
+      return
+    }
+    const key = subcategoryId || "outros"
+    totals[key] = (totals[key] || 0) + amount
+  }
+
+  transactions
+    .filter(
+      (transaction) =>
+        transaction.type === 2 &&
+        transaction.categoryId === input.categoryId &&
+        transaction.paymentMethod !== "credit" &&
+        dateToMonthKey(transaction.date) === input.monthKey
+    )
+    .forEach((transaction) => add(transaction.subcategoryId, transaction.value))
+
+  transactions
+    .filter(
+      (transaction) =>
+        transaction.type === 2 &&
+        transaction.categoryId === input.categoryId &&
+        transaction.paymentMethod === "credit"
+    )
+    .forEach((transaction) => {
+      const card = cards.find((item) => item.id === transaction.cardId)
+      const statementMonth = card
+        ? getCreditTransactionStatementMonth(transaction.date, card, transaction.statementMonth)
+        : dateToMonthKey(transaction.date)
+
+      if (statementMonth === input.monthKey) {
+        add(transaction.subcategoryId, transaction.value)
+      }
+    })
+
+  input.fixedCosts
+    .filter(
+      (cost) =>
+        cost.categoryId === input.categoryId &&
+        cost.paymentMethod !== "credit" &&
+        isFixedCostActiveForMonth(cost, input.monthKey)
+    )
+    .forEach((cost) => add(cost.subcategoryId, resolveFixedCostAmount(cost)))
+
+  const occurrenceMonths = [
+    addMonths(input.monthKey, -2),
+    addMonths(input.monthKey, -1),
+    input.monthKey
+  ]
+
+  cards.forEach((card) => {
+    occurrenceMonths.forEach((occurrenceMonth) => {
+      input.fixedCosts
+        .filter(
+          (cost) =>
+            cost.categoryId === input.categoryId &&
+            cost.paymentMethod === "credit" &&
+            cost.cardId === card.id &&
+            isFixedCostActiveForMonth(cost, occurrenceMonth) &&
+            getCreditFixedCostStatementMonth(cost, occurrenceMonth, card) === input.monthKey
+        )
+        .forEach((cost) => add(cost.subcategoryId, cost.amount))
+    })
+  })
+
+  return totals
+}
+
 export function buildCategorySpendingTimeline(input: {
   cards: CreditCard[]
   transactions: Transaction[]
