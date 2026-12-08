@@ -21,6 +21,8 @@ type MonthPickerProps = {
   value: string
   onChange: (monthKey: string) => void
   onReset?: () => void
+  align?: "left" | "right"
+  className?: string
   ariaLabel?: string
   title?: string
 }
@@ -32,6 +34,8 @@ export function MonthPicker({
   value,
   onChange,
   onReset,
+  align = "right",
+  className = "",
   ariaLabel = "Selecionar mês",
   title = "Selecionar mês"
 }: MonthPickerProps) {
@@ -84,7 +88,7 @@ export function MonthPicker({
   return (
     <div
       ref={containerRef}
-      className="relative flex h-10 items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 shadow-sm transition hover:border-zinc-700 focus-within:border-emerald-500/80 focus-within:ring-2 focus-within:ring-emerald-500/20 sm:px-3"
+      className={`relative flex h-10 items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 shadow-sm transition hover:border-zinc-700 focus-within:border-emerald-500/80 focus-within:ring-2 focus-within:ring-emerald-500/20 sm:px-3 ${className}`.trim()}
       title={title}
     >
       <button
@@ -131,7 +135,9 @@ export function MonthPicker({
         <div
           role="dialog"
           aria-label={ariaLabel}
-          className="absolute right-0 top-full z-30 mt-2 w-[264px] max-w-[calc(100vw-2rem)] rounded-xl border border-zinc-800 bg-zinc-900 p-3 shadow-2xl shadow-zinc-950/40"
+          className={`absolute ${
+            align === "left" ? "left-0" : "right-0"
+          } top-full z-30 mt-2 w-[264px] max-w-[calc(100vw-2rem)] rounded-xl border border-zinc-800 bg-zinc-900 p-3 shadow-2xl shadow-zinc-950/40`}
         >
           <div className="flex items-center justify-between border-b border-zinc-800 pb-2.5">
             <button
@@ -159,6 +165,7 @@ export function MonthPicker({
             {MONTH_SHORT_LABELS.map((monthLabel, index) => {
               const monthKey = `${pickerYear}-${String(index + 1).padStart(2, "0")}`
               const isSelected = monthKey === value
+              const isCurrent = monthKey === getCurrentMonthKey()
               return (
                 <button
                   key={monthKey}
@@ -167,10 +174,12 @@ export function MonthPicker({
                     onChange(monthKey)
                     setIsOpen(false)
                   }}
-                  className={`rounded-lg px-2 py-2 text-xs font-medium transition ${
+                  className={`h-9 rounded-lg border text-xs font-medium transition ${
                     isSelected
-                      ? "bg-indigo-500 text-white"
-                      : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100"
+                      ? "border-emerald-500 bg-emerald-500/15 text-emerald-300"
+                      : isCurrent
+                        ? "border-indigo-500/50 bg-zinc-950 text-indigo-300 hover:border-indigo-400"
+                        : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100"
                   }`}
                 >
                   {monthLabel}

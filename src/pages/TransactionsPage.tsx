@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { useSearchParams } from "react-router-dom"
-import { ChevronDown, Filter, Info, Search, SlidersHorizontal, Smartphone, X } from "lucide-react"
+import { ChevronDown, Filter, Info, Search, SlidersHorizontal, X } from "lucide-react"
 import { Table } from "../components/Table"
 import { TransactionForm } from "../components/transactions/TransactionForm"
+import { PendingTransactionsReview } from "../components/transactions/PendingTransactionsReview"
 import { defaultCategories } from "../data/categories"
 import { useTransactionStore } from "../store/useTransactionStore"
 import { Transaction } from "../types/transaction"
@@ -96,8 +97,8 @@ export const TransactionsPage = () => {
     transactions
   ])
 
-  const pendingAndroidCount = useMemo(
-    () => transactions.filter((t) => t.categoryId === "alterar").length,
+  const pendingReviewTransactions = useMemo(
+    () => transactions.filter((t) => t.categoryId === "alterar"),
     [transactions]
   )
   const operationalMonthTransactions = useMemo(
@@ -249,33 +250,12 @@ export const TransactionsPage = () => {
           )}
         </AnimatePresence>
       </section>
-      {pendingAndroidCount > 0 && (
-        <motion.div
-          initial={{ opacity: 0, y: -6 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3"
-        >
-          <div className="flex items-center gap-2 text-sm text-amber-200">
-            <Smartphone size={15} className="shrink-0 text-amber-400" />
-            <span>
-              <span className="font-semibold">{pendingAndroidCount}</span>{" "}
-              {pendingAndroidCount === 1
-                ? "transação capturada pelo app Android aguarda revisão de categoria."
-                : "transações capturadas pelo app Android aguardam revisão de categoria."}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setSearchQuery("Alterar")
-              tableRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-            }}
-            className="shrink-0 rounded-lg border border-amber-500/50 bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-300 transition hover:bg-amber-500/30"
-          >
-            Revisar agora
-          </button>
-        </motion.div>
-      )}
+      <PendingTransactionsReview
+        pendingTransactions={pendingReviewTransactions}
+        categories={categoriesByUsage}
+        cards={cards}
+        onSaveTransaction={updateTransaction}
+      />
 
       <div ref={formRef}>
         <TransactionForm

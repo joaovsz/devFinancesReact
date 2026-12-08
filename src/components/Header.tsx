@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react"
 import { motion } from "framer-motion"
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Menu, Moon, RefreshCw, Sun, User } from "lucide-react"
+import { ChevronDown, Menu, Moon, RefreshCw, Sun, User } from "lucide-react"
 import { Link, NavLink } from "react-router-dom"
 import Logo from "./icons/Logo"
 import { getDockItems } from "./MagicDock"
+import { MonthPicker } from "./ui/MonthPicker"
 import { useTransactionStore } from "../store/useTransactionStore"
-import { getCurrentMonthKey, getMonthLabel } from "../utils/projections"
 
 type HeaderProps = {
   theme: "dark" | "light"
@@ -15,21 +15,6 @@ type HeaderProps = {
   onSync?: () => Promise<boolean>
   canAccessCommerce?: boolean
 }
-
-const MONTH_SHORT_LABELS = [
-  "Jan",
-  "Fev",
-  "Mar",
-  "Abr",
-  "Mai",
-  "Jun",
-  "Jul",
-  "Ago",
-  "Set",
-  "Out",
-  "Nov",
-  "Dez"
-]
 
 export const Header = ({
   theme,
@@ -42,35 +27,12 @@ export const Header = ({
   const activeMonthKey = useTransactionStore((state) => state.activeMonthKey)
   const setActiveMonthKey = useTransactionStore((state) => state.setActiveMonthKey)
   const resetActiveMonthKey = useTransactionStore((state) => state.resetActiveMonthKey)
-  const isCurrentOperationalMonth = activeMonthKey === getCurrentMonthKey()
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false)
   const [isNavMenuOpen, setIsNavMenuOpen] = useState(false)
-  const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false)
-  const [pickerYear, setPickerYear] = useState(
-    () => Number(activeMonthKey.split("-")[0]) || new Date().getFullYear()
-  )
   const [syncState, setSyncState] = useState<"idle" | "loading" | "updated" | "ok">("idle")
-  const activeMonthLabel = (() => {
-    const label = getMonthLabel(activeMonthKey).replace(" de ", " ")
-    return label.charAt(0).toUpperCase() + label.slice(1)
-  })()
-
-  function toggleMonthPicker() {
-    setIsMonthPickerOpen((current) => {
-      const next = !current
-      if (next) {
-        const parsedYear = Number(activeMonthKey.split("-")[0])
-        setPickerYear(
-          Number.isFinite(parsedYear) && parsedYear > 0 ? parsedYear : new Date().getFullYear()
-        )
-      }
-      return next
-    })
-  }
   const navigationItems = getDockItems(canAccessCommerce)
   const accountMenuRef = useRef<HTMLDivElement | null>(null)
   const navMenuRef = useRef<HTMLDivElement | null>(null)
-  const monthPickerRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     function handlePointerDown(event: PointerEvent) {
@@ -80,14 +42,10 @@ export const Header = ({
       if (!navMenuRef.current?.contains(event.target as Node)) {
         setIsNavMenuOpen(false)
       }
-      if (!monthPickerRef.current?.contains(event.target as Node)) {
-        setIsMonthPickerOpen(false)
-      }
     }
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
-        setIsMonthPickerOpen(false)
         setIsAccountMenuOpen(false)
         setIsNavMenuOpen(false)
       }
@@ -170,100 +128,15 @@ export const Header = ({
         </div>
 
         <div className="flex w-full items-center gap-2 md:ml-auto md:w-auto">
-          {/* Mês Operacional Padronizado em h-10 */}
-          <div
-            ref={monthPickerRef}
-            className="relative flex h-10 items-center rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 sm:px-3 gap-2 transition hover:border-zinc-700 focus-within:border-emerald-500/80 focus-within:ring-2 focus-within:ring-emerald-500/20 shadow-sm flex-1 min-w-0 md:flex-none"
+          <MonthPicker
+            value={activeMonthKey}
+            onChange={setActiveMonthKey}
+            onReset={resetActiveMonthKey}
+            align="left"
+            className="flex-1 min-w-0 md:flex-none"
+            ariaLabel="Mês operacional"
             title="Mês operacional de conciliação e projeção"
-          >
-            <button
-              type="button"
-              onClick={toggleMonthPicker}
-              aria-label="Mês operacional"
-              aria-haspopup="dialog"
-              aria-expanded={isMonthPickerOpen}
-              className="flex h-full min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left md:w-[170px] md:flex-none"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <CalendarDays size={15} className="shrink-0 text-zinc-400" />
-                <span className="truncate text-sm font-medium text-zinc-100">{activeMonthLabel}</span>
-              </span>
-              <ChevronDown
-                size={14}
-                className={`shrink-0 text-zinc-400 transition-transform ${
-                  isMonthPickerOpen ? "rotate-180" : ""
-                }`}
-              />
-            </button>
-            <div className="h-4 w-px bg-zinc-800 shrink-0" />
-            <button
-              type="button"
-              onClick={() => {
-                resetActiveMonthKey()
-                setIsMonthPickerOpen(false)
-              }}
-              disabled={isCurrentOperationalMonth}
-              className="h-6 px-2 rounded-md bg-zinc-950 border border-zinc-800 text-[11px] font-medium text-zinc-300 transition hover:border-zinc-600 hover:text-zinc-100 hover:bg-zinc-800/60 disabled:cursor-not-allowed disabled:opacity-40 shrink-0"
-              title="Voltar para o mês corrente"
-            >
-              Hoje
-            </button>
-
-            {isMonthPickerOpen && (
-              <div
-                role="dialog"
-                aria-label="Selecionar mês operacional"
-                className="absolute left-0 top-full z-30 mt-2 w-[264px] max-w-[calc(100vw-2rem)] rounded-xl border border-zinc-800 bg-zinc-900 p-3 shadow-2xl shadow-zinc-950/40"
-              >
-                <div className="flex items-center justify-between border-b border-zinc-800 pb-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setPickerYear((year) => year - 1)}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 transition hover:border-zinc-700 hover:text-zinc-100"
-                    aria-label="Ano anterior"
-                  >
-                    <ChevronLeft size={16} />
-                  </button>
-                  <span className="text-sm font-semibold text-zinc-100 tabular-nums">{pickerYear}</span>
-                  <button
-                    type="button"
-                    onClick={() => setPickerYear((year) => year + 1)}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 transition hover:border-zinc-700 hover:text-zinc-100"
-                    aria-label="Próximo ano"
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                </div>
-
-                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-                  {MONTH_SHORT_LABELS.map((monthLabel, index) => {
-                    const monthKey = `${pickerYear}-${String(index + 1).padStart(2, "0")}`
-                    const isSelected = monthKey === activeMonthKey
-                    const isCurrentMonth = monthKey === getCurrentMonthKey()
-                    return (
-                      <button
-                        key={monthKey}
-                        type="button"
-                        onClick={() => {
-                          setActiveMonthKey(monthKey)
-                          setIsMonthPickerOpen(false)
-                        }}
-                        className={`h-9 rounded-lg border text-xs font-medium transition ${
-                          isSelected
-                            ? "border-emerald-500 bg-emerald-500/15 text-emerald-300"
-                            : isCurrentMonth
-                              ? "border-indigo-500/50 bg-zinc-950 text-indigo-300 hover:border-indigo-400"
-                              : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100"
-                        }`}
-                      >
-                        {monthLabel}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
+          />
 
           <motion.button
             whileHover={{ y: -1, scale: 1.02 }}
